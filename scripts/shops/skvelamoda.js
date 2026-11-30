@@ -1,13 +1,14 @@
 /*
-  How one Skvelamoda feed item becomes (or doesn't become) an SJUSED product.
+  SKVELAMODA (Dognet) — how one item of their Google-Shopping XML feed
+  becomes (or doesn't become) an SJUSED product.
 
-  Pure functions only — no database, no files — so the rules can be read and
-  tuned on their own. scripts/import-skvelamoda.js does the I/O.
+  Run through the shared importer:  npm run import -- skvelamoda "<feed>"
+  Helpers shared with other shops are in ./common.js.
 
-  Every rule works on Slovak words. `stem` matching means "a word STARTING
-  with this", so 'mikin' matches mikina, mikiny, mikinou. A stem ending in $
-  must be the WHOLE word: 'rifle$' matches "rifle" but not "riflová bunda"
-  (a denim jacket, which is a top, not bottoms).
+  Every rule works on Slovak words, using has() from common.js: 'mikin'
+  matches mikina, mikiny, mikinou; a stem ending in $ must be the whole word,
+  so 'rifle$' matches "rifle" but not "riflová bunda" (a denim jacket, which
+  is a top, not bottoms).
 
   Slovak spelling changes inside a word (košeľa → košele, plášť → plášte),
   so some stems are listed twice.
@@ -15,36 +16,10 @@
   QUALITY OVER QUANTITY: when a rule isn't sure, the item is left out rather
   than guessed. Every skip has a reason, counted in the import report.
 */
+import { XMLParser } from 'fast-xml-parser';
+import { normalize, has, budgetOf, parsePrice, MIN_PRICE_EUR, MAX_STYLES } from './common.js';
 
-// ─── Text helpers ───────────────────────────────────────────────────────────
-
-export function normalize(text) {
-  return String(text ?? '')
-    .replace(/<[^>]*>/g, ' ')          // descriptions can contain HTML
-    .replace(/&nbsp;| /g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function stemRegex(stem) {
-  const whole = stem.endsWith('$');
-  const body = (whole ? stem.slice(0, -1) : stem).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // \p{L} = any letter, so word boundaries work for č, š, ž… (\b does not).
-  return new RegExp(`(?<!\\p{L})${body}${whole ? '(?!\\p{L})' : ''}`, 'iu');
-}
-
-const regexCache = new Map();
-function has(text, stems) {
-  return stems.some((s) => {
-    if (!regexCache.has(s)) regexCache.set(s, stemRegex(s));
-    return regexCache.get(s).test(text);
-  });
-}
+export const SOURCE = 'skvelamoda';
 
 // ─── Which feed items are even considered ───────────────────────────────────
 
@@ -100,17 +75,6 @@ function genderOf(text) {
   const male = has(text, ['pánsk', 'pánov$', 'pánom']);
   if (female === male) return null; // neither, or both: not sure → skip
   return female ? 'female' : 'male';
-}
-
-// ─── Budget ─────────────────────────────────────────────────────────────────
-
-// Agreed 2026-11-30: <25 low, 25–50 medium, 50–100 high, >100 premium.
-export const MIN_PRICE_EUR = 5; // below this the listing is almost always junk
-export function budgetOf(price) {
-  if (price < 25) return 'low';
-  if (price < 50) return 'medium';
-  if (price < 100) return 'high';
-  return 'premium';
 }
 
 // ─── Styles ─────────────────────────────────────────────────────────────────
@@ -196,7 +160,7 @@ export function stylesOf({ text, description = '', colour }) {
     styles.push('casual');
   }
 
-  return styles.slice(0, 3);
+  return styles.slice(0, MAX_STYLES);
 }
 
 // ─── Description ────────────────────────────────────────────────────────────
@@ -235,11 +199,6 @@ export function dognetLink(shopUrl) {
 }
 
 // ─── One item → product or skip reason ──────────────────────────────────────
-
-function parsePrice(value) {
-  const n = parseFloat(String(value ?? '').replace(',', '.'));
-  return Number.isFinite(n) ? n : null;
-}
 
 /*
   `item` is one <item> from the feed as parsed by fast-xml-parser with
@@ -303,10 +262,34 @@ export function mapItem(item) {
       price_eur: Math.round(price * 100) / 100,
       image_url: image,
       affiliate_url: dognetLink(link),
+      sizes: null, // this feed has no size data
       shop_url: link, // for the review page only; not stored
       style_archetype: styles,
       brand: normalize(item.brand) || null,
       description: shortDescription(item.description),
     },
+  };
+}
+
+// ─── Reading the feed ───────────────────────────────────────────────────────
+
+const parser = new XMLParser({
+  removeNSPrefix: true,   // g:title → title
+  parseTagValue: false,   // keep ids and prices as strings, never numbers
+  ignoreAttributes: true,
+  isArray: (name) => ['item', 'product_detail', 'additional_image_link'].includes(name),
+});
+
+export function readItems(text) {
+  return parser.parse(text)?.rss?.channel?.item ?? [];
+}
+
+// For the review page's "left out" section.
+export function preview(item) {
+  return {
+    image: normalize(item.image_link),
+    name: normalize(item.title),
+    url: normalize(item.link),
+    meta: normalize(item.product_type).split('>').pop().trim(),
   };
 }

@@ -1,34 +1,42 @@
 /*
-  Import / refresh Skvelamoda products from their Dognet XML feed.
+  Import / refresh one shop's products from its affiliate feed.
 
-    npm run import:skvelamoda -- "C:\path\to\feed.xml"           DRY RUN
-    npm run import:skvelamoda -- "C:\path\to\feed.xml" --apply   write to DB
+    npm run import -- <shop> "C:\path\to\feed"           DRY RUN
+    npm run import -- <shop> "C:\path\to\feed" --apply   write to DB
+
+  Shops: see SHOPS below. Each has a rules file in scripts/shops/<shop>.js
+  that knows that feed's format and decides what becomes a product. Shortcuts:
+  npm run import:skvelamoda / import:humanic -- "<feed>" [--apply].
+  The feed can be passed as downloaded, plain or gzipped (.gz).
 
   DRY RUN (default) touches nothing. It prints what WOULD happen and writes a
-  review page (skvelamoda-review.html, next to the feed file) with sample
+  review page (<shop>-review.html, next to the feed file) with sample
   products for every style, so the tagging can be checked by eye first.
 
   --apply writes to the database in DATABASE_URL / .env, in one transaction:
-    1. new products are added, known ones (same Skvelamoda id) are updated —
-       name, price, budget, image, styles… everything is refreshed;
-    2. Skvelamoda products that are no longer in the feed, or no longer pass
+    1. new products are added, known ones (same shop id) are updated — name,
+       price, budget, image, styles, sizes… everything is refreshed;
+    2. that shop's products that are no longer in the feed, or no longer pass
        the rules, are marked active = false: hidden from recommendations but
        kept, so Liked lists don't break. They come back if they reappear.
-  The hand-added catalogue (source IS NULL) is never touched.
+  Only that shop's products are touched — never another shop's, and never
+  the hand-added catalogue (source IS NULL).
 
-  Safety: if the feed would deactivate more than half of the currently active
-  Skvelamoda products — a truncated or wrong file, usually — it stops without
-  writing. Add --force only if that drop is real.
+  Safety: if the feed would deactivate more than half of the shop's
+  currently active products — a truncated or wrong file, usually — it stops
+  without writing. Add --force only if that drop is real.
 
-  The rules (what counts as which category, gender, style…) live in
-  scripts/skvelamoda-rules.js.
+  Shop rules files export:
+    SOURCE            stored in products.source
+    readItems(text)   → the feed's items, in whatever shape mapItem wants
+    mapItem(item)     → { product } or { skip: 'reason' }
+    preview(item)     → { image, name, url, meta } for the review page
 */
 import fs from 'node:fs';
 import path from 'node:path';
-import { XMLParser } from 'fast-xml-parser';
-import { mapItem } from './skvelamoda-rules.js';
+import { readFeedText } from './shops/common.js';
 
-const SOURCE = 'skvelamoda';
+const SHOPS = ['skvelamoda', 'humanic'];
 const BATCH = 500;
 const MAX_DEACTIVATE_SHARE = 0.5;
 const REVIEW_SAMPLES = 36;
@@ -36,26 +44,20 @@ const REVIEW_SAMPLES = 36;
 const args = process.argv.slice(2);
 const apply = args.includes('--apply');
 const force = args.includes('--force');
-const feedPath = args.find((a) => !a.startsWith('--'));
+const [shopName, feedPath] = args.filter((a) => !a.startsWith('--'));
 
-if (!feedPath || !fs.existsSync(feedPath)) {
-  console.error('Usage: npm run import:skvelamoda -- "<path to feed.xml>" [--apply] [--force]');
+if (!SHOPS.includes(shopName) || !feedPath || !fs.existsSync(feedPath)) {
+  console.error(`Usage: npm run import -- <${SHOPS.join('|')}> "<path to feed>" [--apply] [--force]`);
   process.exit(1);
 }
+const shop = await import(`./shops/${shopName}.js`);
+const SOURCE = shop.SOURCE;
 
 // ─── Read + map ─────────────────────────────────────────────────────────────
 
-const parser = new XMLParser({
-  removeNSPrefix: true,   // g:title → title
-  parseTagValue: false,   // keep ids and prices as strings, never numbers
-  ignoreAttributes: true,
-  isArray: (name) => ['item', 'product_detail', 'additional_image_link'].includes(name),
-});
-
-const xml = fs.readFileSync(feedPath, 'utf8');
-const items = parser.parse(xml)?.rss?.channel?.item ?? [];
+const items = shop.readItems(readFeedText(feedPath));
 if (items.length === 0) {
-  console.error('No <item>s found — is this the right file?');
+  console.error('No products found — is this the right file for this shop?');
   process.exit(1);
 }
 
@@ -65,13 +67,13 @@ const noStyle = [];        // samples of what the style rules left out
 const seen = new Set();
 
 for (const item of items) {
-  const result = mapItem(item);
+  const result = shop.mapItem(item);
   if (result.skip) {
     skipped.set(result.skip, (skipped.get(result.skip) ?? 0) + 1);
     if (result.skip === 'no style matched') noStyle.push(item);
     continue;
   }
-  // The feed's ids are unique today; if that ever breaks, the first wins.
+  // A shop's ids should be unique; if that ever breaks, the first wins.
   if (seen.has(result.product.source_id)) {
     skipped.set('duplicate id', (skipped.get('duplicate id') ?? 0) + 1);
     continue;
@@ -89,11 +91,12 @@ function countBy(list, key) {
 }
 const line = (pairs) => pairs.map(([k, v]) => `${k} ${v}`).join(' · ');
 
-console.log(`\nFeed: ${items.length} items → ${products.length} products pass the rules\n`);
+console.log(`\n${SOURCE}: ${items.length} feed items → ${products.length} products pass the rules\n`);
 console.log('Skipped:     ', line([...skipped].sort((a, b) => b[1] - a[1])));
 console.log('By zone:     ', line(countBy(products, (p) => `${p.gender}/${p.category}`)));
 console.log('Styles:      ', line(countBy(products, (p) => p.style_archetype)));
 console.log('Budget:      ', line(countBy(products, (p) => p.budget_range)));
+console.log('Sizes known: ', `${products.filter((p) => p.sizes).length} of ${products.length}`);
 console.log('No description:', products.filter((p) => !p.description).length);
 
 // ─── Review page ────────────────────────────────────────────────────────────
@@ -119,16 +122,15 @@ const sections = STYLES.map((style) => {
   return `<h2>${style} <span>${tagged.length} products · showing ${Math.min(tagged.length, REVIEW_SAMPLES)}</span></h2>
   <div class="grid">${sample(tagged, REVIEW_SAMPLES).map((p) => card({
     image: p.image_url, name: p.name, url: p.shop_url, desc: p.description,
-    meta: `${p.gender} · ${p.category} · ${p.budget_range} (${p.price_eur} €) · ${p.style_archetype.join(', ')}`,
+    meta: `${p.gender} · ${p.category} · ${p.budget_range} (${p.price_eur} €) · ${p.style_archetype.join(', ')}`
+      + (p.sizes ? ` · sizes ${p.sizes.join(' ')}` : ''),
   })).join('')}</div>`;
 });
 sections.push(`<h2>Left out — no style matched <span>${noStyle.length} items · showing ${Math.min(noStyle.length, REVIEW_SAMPLES)}</span></h2>
-  <div class="grid">${sample(noStyle, REVIEW_SAMPLES).map((it) => card({
-    image: it.image_link, name: it.title, url: it.link, meta: String(it.product_type ?? '').split('>').pop(),
-  })).join('')}</div>`);
+  <div class="grid">${sample(noStyle, REVIEW_SAMPLES).map((it) => card(shop.preview(it))).join('')}</div>`);
 
-const reviewPath = path.join(path.dirname(path.resolve(feedPath)), 'skvelamoda-review.html');
-fs.writeFileSync(reviewPath, `<!doctype html><meta charset="utf-8"><title>Skvelamoda import review</title>
+const reviewPath = path.join(path.dirname(path.resolve(feedPath)), `${SOURCE}-review.html`);
+fs.writeFileSync(reviewPath, `<!doctype html><meta charset="utf-8"><title>${SOURCE} import review</title>
 <style>
   body{font:14px system-ui,sans-serif;margin:24px;background:#f5f8fb;color:#0f172a}
   h1{margin:0 0 4px} p{color:#475569;margin:0 0 16px}
@@ -139,7 +141,7 @@ fs.writeFileSync(reviewPath, `<!doctype html><meta charset="utf-8"><title>Skvela
   .card img{width:100%;aspect-ratio:3/4;object-fit:contain;background:#fff}
   small{color:#64748b} i{color:#475569;font-size:12px}
 </style>
-<h1>Skvelamoda import review</h1>
+<h1>${SOURCE} import review</h1>
 <p>${products.length} of ${items.length} feed items pass. Each card links to the shop page (plain link — clicking here doesn't count as an affiliate click). Check: does each product look like the style it's listed under?</p>
 ${sections.join('\n')}`);
 console.log(`\nReview page:  ${reviewPath}`);
@@ -177,7 +179,7 @@ try {
   )).rows[0].count);
 
   if (activeBefore > 0 && wouldDeactivate / activeBefore > MAX_DEACTIVATE_SHARE && !force) {
-    console.error(`\nSTOPPED: this feed would hide ${wouldDeactivate} of ${activeBefore} active Skvelamoda products.`);
+    console.error(`\nSTOPPED: this feed would hide ${wouldDeactivate} of ${activeBefore} active ${SOURCE} products.`);
     console.error('That usually means a truncated or wrong file. Nothing was written.');
     console.error('If the drop is real, run again with --force.\n');
     process.exitCode = 1;
@@ -196,13 +198,15 @@ try {
       const { rows } = await client.query(
         `INSERT INTO products
            (source, source_id, name, category, gender, budget_range, price_eur,
-            image_url, affiliate_url, style_archetype, brand, description, active, updated_at)
+            image_url, affiliate_url, style_archetype, brand, description, sizes,
+            active, updated_at)
          SELECT $1, x.source_id, x.name, x.category, x.gender, x.budget_range, x.price_eur,
-                x.image_url, x.affiliate_url, x.style_archetype, x.brand, x.description, true, now()
+                x.image_url, x.affiliate_url, x.style_archetype, x.brand, x.description, x.sizes,
+                true, now()
            FROM jsonb_to_recordset($2::jsonb) AS x(
              source_id text, name text, category text, gender text, budget_range text,
              price_eur numeric, image_url text, affiliate_url text, style_archetype text[],
-             brand text, description text)
+             brand text, description text, sizes text[])
          ON CONFLICT (source, source_id) DO UPDATE SET
            name = EXCLUDED.name,
            category = EXCLUDED.category,
@@ -214,6 +218,7 @@ try {
            style_archetype = EXCLUDED.style_archetype,
            brand = EXCLUDED.brand,
            description = EXCLUDED.description,
+           sizes = EXCLUDED.sizes,
            active = true,
            updated_at = now()
          RETURNING (xmax = 0) AS inserted`,

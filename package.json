@@ -8,7 +8,9 @@
     "dev": "nodemon server.js",
     "client": "npm --prefix client run dev",
     "migrate": "node scripts/migrate.js",
-    "import:skvelamoda": "node scripts/import-skvelamoda.js",
+    "import": "node scripts/import.js",
+    "import:skvelamoda": "node scripts/import.js skvelamoda",
+    "import:humanic": "node scripts/import.js humanic",
     "build": "npm --prefix client install --include=dev && npm --prefix client run build",
     "start:prod": "npm run migrate && node server.js",
     "test": "echo \"Error: no test specified\" && exit 1"
