@@ -9,6 +9,16 @@ import ProductCard from '../components/ProductCard';
   Each zone has a tab label (what the user sees) and the heading/subtitle text.
   The `zone` value (url ?zone=) stays the backend contract — unchanged.
 */
+/*
+  "Show more": products arrive in pages of PAGE_SIZE, best match first. Each
+  request asks for ONE extra (PAGE_SIZE + 1): if it comes back, another page
+  exists and the button stays — no extra request just to find out. Must
+  match SCORING.maxPicks in server.js.
+*/
+const PAGE_SIZE = 12;
+const pageUrl = (zone, offset) =>
+  `/api/recommendations?zone=${zone}&offset=${offset}&limit=${PAGE_SIZE + 1}`;
+
 const ZONES = [
   { id: 'head',  label: 'Head',     heading: 'Head',     subtitle: 'Caps & headscarves for your look.' },
   { id: 'torso', label: 'Top',      heading: 'Top',      subtitle: 'Tops & layers in your style.' },
@@ -32,7 +42,7 @@ function Products() {
     in an effect body triggers a cascading re-render, which the react-hooks
     lint rule flags.
   */
-  const [result, setResult] = useState({ zone: null, key: null, products: [], error: null });
+  const [result, setResult] = useState({ zone: null, key: null, products: [], hasMore: false, error: null });
 
   // FIX: dependency is [zone] — refetch whenever the zone changes (tab click).
   // Empty [] before meant it only fetched once and tabs did nothing.
@@ -41,9 +51,14 @@ function Products() {
     // newer one, and silences state updates after the component unmounts.
     let cancelled = false;
 
-    apiGetList(`/api/recommendations?zone=${zone}`)
+    apiGetList(pageUrl(zone, 0))
       .then((data) => {
-        if (!cancelled) setResult({ zone, key: reloadKey, products: data, error: null });
+        if (!cancelled) {
+          setResult({
+            zone, key: reloadKey,
+            products: data.slice(0, PAGE_SIZE), hasMore: data.length > PAGE_SIZE, error: null,
+          });
+        }
       })
       .catch((err) => {
         if (cancelled) return;
@@ -57,7 +72,7 @@ function Products() {
           products.map(...) — which is not a function on an object — and the
           whole page went blank with only a console error.
         */
-        setResult({ zone, key: reloadKey, products: [], error: err.message });
+        setResult({ zone, key: reloadKey, products: [], hasMore: false, error: err.message });
       });
 
     return () => {
@@ -72,17 +87,52 @@ function Products() {
   const error = result.error;
 
   /*
-    VIEWS: log the shortlist once each time a new one arrives (zone change,
-    retry). The ref remembers which `result` was already logged, because in
-    development StrictMode runs every effect twice — without it, each view
-    would be counted twice in dev.
+    VIEWS: log each product once, when it first appears — the first page on a
+    zone change or retry, then each page "Show more" adds. The ref remembers
+    which list (zone + attempt) and how many of it were already logged, so a
+    "Show more" logs only the new page, and StrictMode's double-run in
+    development logs nothing twice.
   */
-  const loggedResult = useRef(null);
+  const logged = useRef({ list: null, count: 0 });
   useEffect(() => {
-    if (loading || loggedResult.current === result) return;
-    loggedResult.current = result;
-    trackEvent('view', result.products.map((p) => p.id));
+    if (loading) return;
+    const list = `${result.zone}:${result.key}`;
+    if (logged.current.list !== list) logged.current = { list, count: 0 };
+    const fresh = result.products.slice(logged.current.count);
+    logged.current.count = result.products.length;
+    trackEvent('view', fresh.map((p) => p.id));
   }, [loading, result]);
+
+  /*
+    SHOW MORE: fetch the next page and append it. If the user switched zone
+    (or pressed Try again) while it loaded, the answer belongs to a list
+    that's gone, so it is dropped.
+  */
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState(null);
+
+  async function handleShowMore() {
+    if (loadingMore) return;
+    const forList = { zone: result.zone, key: result.key };
+    setLoadingMore(true);
+    setMoreError(null);
+    try {
+      const data = await apiGetList(pageUrl(forList.zone, result.products.length));
+      setResult((r) => {
+        if (r.zone !== forList.zone || r.key !== forList.key) return r;
+        // Ids already shown are skipped, in case the ranking shifted between
+        // requests (e.g. a re-import) — a product must never appear twice.
+        const shown = new Set(r.products.map((p) => p.id));
+        const page = data.slice(0, PAGE_SIZE).filter((p) => !shown.has(p.id));
+        return { ...r, products: [...r.products, ...page], hasMore: data.length > PAGE_SIZE };
+      });
+    } catch (err) {
+      if (err.status === 401) return navigate('/login');
+      setMoreError(err.message);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   /*
     HEARTS: the server sends `saved` on each product. A click flips it here
@@ -122,6 +172,7 @@ function Products() {
   // Tab click just updates the URL param. That changes `zone`, which triggers
   // the effect above to refetch. URL stays shareable/back-button friendly.
   function handleTabClick(zoneId) {
+    setMoreError(null); // a failed "Show more" belongs to the old tab
     setSearchParams({ zone: zoneId });
   }
 
@@ -214,16 +265,37 @@ function Products() {
             No picks for this zone yet.
           </p>
         ) : (
-          <div className="mt-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            {products.map((product) => (
-              <ProductCard
-                key={product.id}
-                product={product}
-                saved={isSaved(product)}
-                onToggleSave={handleSaveToggle}
-              />
-            ))}
-          </div>
+          <>
+            <div className="mt-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
+              {products.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  saved={isSaved(product)}
+                  onToggleSave={handleSaveToggle}
+                />
+              ))}
+            </div>
+
+            {/* SHOW MORE — only while the ranked list has more to give. */}
+            <div className="mt-10 flex flex-col items-center gap-3">
+              {result.hasMore ? (
+                <button
+                  type="button"
+                  onClick={handleShowMore}
+                  disabled={loadingMore}
+                  className="rounded-full px-8 py-3 text-sm font-semibold text-slate-700 ring-1 ring-slate-300 transition hover:bg-slate-100 disabled:cursor-wait disabled:opacity-60"
+                >
+                  {loadingMore ? 'Loading…' : 'Show more'}
+                </button>
+              ) : (
+                products.length > PAGE_SIZE && (
+                  <p className="text-sm text-slate-400">That's everything that matches your profile here.</p>
+                )
+              )}
+              {moreError && <p className="text-sm font-semibold text-red-500">{moreError}</p>}
+            </div>
+          </>
         )}
 
       </div>

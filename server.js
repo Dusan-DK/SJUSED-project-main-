@@ -159,8 +159,25 @@ const SCORING = {
   budgetExact: 3,      // same budget tier
   budgetOneStep: 1,    // neighbouring tier (low↔medium, high↔premium…)
   minScore: 4,         // anything below is left out entirely
-  maxPicks: 12,        // the shortlist size
+  maxPicks: 12,        // page size: the first page, and each "Show more"
 };
+
+/*
+  Paging for "Show more": ?offset=12&limit=13 → products 13–25 of the ranked
+  list. The client asks for one more than it shows, so it knows whether
+  another page exists without a second request. Capped so a hand-written URL
+  can't ask the database for the whole catalogue at once.
+*/
+const PAGE_LIMIT_MAX = 50;
+const PAGE_OFFSET_MAX = 2000;
+function parsePaging(query) {
+  const int = (v, fallback) => (v === undefined ? fallback : Number(v));
+  const offset = int(query.offset, 0);
+  const limit = int(query.limit, SCORING.maxPicks);
+  if (!Number.isInteger(offset) || offset < 0 || offset > PAGE_OFFSET_MAX) return null;
+  if (!Number.isInteger(limit) || limit < 1 || limit > PAGE_LIMIT_MAX) return null;
+  return { offset, limit };
+}
 
 app.get('/api/recommendations', async (req, res) => {
   if (!req.isAuthenticated()) {
@@ -180,6 +197,11 @@ app.get('/api/recommendations', async (req, res) => {
     const category = zoneToCategory[zone];
      if (!category) {
     return res.status(400).json({ error: 'Invalid zone' });
+    }
+
+    const paging = parsePaging(req.query);
+    if (!paging) {
+      return res.status(400).json({ error: `offset must be 0–${PAGE_OFFSET_MAX}, limit 1–${PAGE_LIMIT_MAX}` });
     }
 
     const profile = await db.query(
@@ -267,18 +289,19 @@ app.get('/api/recommendations', async (req, res) => {
        -- created_at, and without a unique tie-breaker Postgres may return
        -- equal-score products in a different order on every request.
        ORDER BY (size_fit = 'yes') DESC, score DESC, created_at DESC, id DESC
-       LIMIT $9::int`,
+       LIMIT $9::int OFFSET $14::int`,
       [
         gender, budget, category, style_archetype,
         SCORING.perMatchingStyle,
         SCORING.budgetExact,
         SCORING.budgetOneStep,
         SCORING.minScore,
-        SCORING.maxPicks,
+        paging.limit,
         userId,
         top_size,
         bottom_size,
         shoe_size,
+        paging.offset,
       ]
     );
 
