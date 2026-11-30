@@ -21,11 +21,11 @@ export function readFeedText(filePath) {
 }
 
 /*
-  Minimal RFC 4180 CSV parser: commas, "quoted fields", "" inside quotes,
-  and line breaks inside quoted fields. Returns one object per row, keyed by
-  the header row.
+  Minimal RFC 4180 CSV parser: "quoted fields", "" inside quotes, and line
+  breaks inside quoted fields. `delimiter` is ',' by default; bonprix uses
+  '|'. Returns one object per row, keyed by the header row.
 */
-export function parseCsv(text) {
+export function parseCsv(text, delimiter = ',') {
   const rows = [];
   let row = [];
   let field = '';
@@ -38,7 +38,7 @@ export function parseCsv(text) {
         if (text[i + 1] === '"') { field += '"'; i++; } else quoted = false;
       } else field += c;
     } else if (c === '"') quoted = true;
-    else if (c === ',') { row.push(field); field = ''; }
+    else if (c === delimiter) { row.push(field); field = ''; }
     else if (c === '\n' || c === '\r') {
       if (c === '\r' && text[i + 1] === '\n') i++;
       row.push(field); field = '';

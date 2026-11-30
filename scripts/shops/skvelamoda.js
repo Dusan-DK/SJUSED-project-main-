@@ -93,7 +93,9 @@ const STREET = ['potlač', 'oversize', 'cargo', 'kapsáč', 'bomber', 'teplák',
 
 const NEUTRAL_SHADES = ['čiern', 'biel', 'siv', 'béžov', 'tmavosiv', 'svetlosiv', 'ecru',
                         'krémov', 'smotanov'];
-const NEUTRAL_COLOURS = ['čierna', 'biela', 'sivá', 'béžová', 'krémová', 'smotanová'];
+// 'šedá' is how bonprix writes grey (Skvelamoda says 'sivá'); bonprix reuses
+// these clothing rules.
+const NEUTRAL_COLOURS = ['čierna', 'biela', 'sivá', 'šedá', 'béžová', 'krémová', 'smotanová'];
 
 const CLASSIC_SHADES = ['béžov', 'hned', 'tmavomodr', 'námorn', 'krémov', 'ecru', 'smotanov',
                         'karamel', 'camel', 'bordov', 'olivov', 'tmavozelen', 'ťavej', 'koňak'];

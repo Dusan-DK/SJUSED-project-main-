@@ -8,7 +8,7 @@
 
   Shops: see SHOPS below. Each has a rules file in scripts/shops/<shop>.js
   that knows that feed's format and decides what becomes a product. Shortcuts:
-  npm run import:skvelamoda / import:humanic -- "<feed>" [--apply].
+  npm run import:skvelamoda / import:humanic / import:bonprix -- "<feed>" [--apply].
   The feed can be passed as downloaded, plain or gzipped (.gz).
 
   DRY RUN (default) touches nothing. It prints what WOULD happen and writes a
@@ -39,7 +39,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFeedText } from './shops/common.js';
 
-const SHOPS = ['skvelamoda', 'humanic'];
+const SHOPS = ['skvelamoda', 'humanic', 'bonprix'];
 const BATCH = 500;
 const MAX_DEACTIVATE_SHARE = 0.5;
 const REVIEW_SAMPLES = 36;
