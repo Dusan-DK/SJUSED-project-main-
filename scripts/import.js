@@ -1,8 +1,10 @@
 /*
   Import / refresh one shop's products from its affiliate feed.
 
-    npm run import -- <shop> "C:\path\to\feed"           DRY RUN
-    npm run import -- <shop> "C:\path\to\feed" --apply   write to DB
+    npm run import -- <shop> "C:\path\to\feed"                  DRY RUN
+    npm run import -- <shop> "C:\path\to\feed" --apply          write to LOCAL DB
+    npm run import -- <shop> "C:\path\to\feed" --apply --prod   write to PRODUCTION
+                                                (address in .env.production)
 
   Shops: see SHOPS below. Each has a rules file in scripts/shops/<shop>.js
   that knows that feed's format and decides what becomes a product. Shortcuts:
@@ -34,6 +36,7 @@
 */
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readFeedText } from './shops/common.js';
 
 const SHOPS = ['skvelamoda', 'humanic'];
@@ -44,11 +47,45 @@ const REVIEW_SAMPLES = 36;
 const args = process.argv.slice(2);
 const apply = args.includes('--apply');
 const force = args.includes('--force');
+const prod = args.includes('--prod');
 const [shopName, feedPath] = args.filter((a) => !a.startsWith('--'));
 
 if (!SHOPS.includes(shopName) || !feedPath || !fs.existsSync(feedPath)) {
-  console.error(`Usage: npm run import -- <${SHOPS.join('|')}> "<path to feed>" [--apply] [--force]`);
+  console.error(`Usage: npm run import -- <${SHOPS.join('|')}> "<path to feed>" [--apply] [--prod] [--force]`);
   process.exit(1);
+}
+
+/*
+  --prod: write to PRODUCTION, whose address is kept in .env.production
+  (one line: DATABASE_URL=<Render "External Database URL">; git-ignored).
+
+  This replaces setting DATABASE_URL in the terminal, which twice failed
+  silently (wrong syntax for that terminal) and fell back to the local .env,
+  so a "production" import quietly went to the local database. Read from a
+  file, with a hard stop if it's missing or local, that can't happen.
+  Without --prod the import always uses the local .env, as before.
+*/
+const PROD_ENV_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.env.production');
+const isLocalHost = (h) => ['localhost', '127.0.0.1', '::1', ''].includes(h);
+
+if (prod && apply) {
+  if (!fs.existsSync(PROD_ENV_FILE)) {
+    console.error(`--prod needs ${PROD_ENV_FILE}`);
+    console.error('Create it with one line:  DATABASE_URL=<External Database URL from Render>');
+    process.exit(1);
+  }
+  const { parse } = await import('dotenv');
+  const url = parse(fs.readFileSync(PROD_ENV_FILE)).DATABASE_URL;
+  let host = '';
+  try { host = new URL(url).hostname; } catch { /* stays '' */ }
+  if (isLocalHost(host)) {
+    console.error(`STOPPED: .env.production has no remote DATABASE_URL (found host "${host}"). Nothing was written.`);
+    process.exit(1);
+  }
+  // Set BEFORE db.js loads: dotenv never overrides a variable already set,
+  // so the local .env can no longer win.
+  process.env.DATABASE_URL = url;
+  process.env.NODE_ENV = 'production'; // db.js turns on SSL, which Render requires
 }
 const shop = await import(`./shops/${shopName}.js`);
 const SOURCE = shop.SOURCE;
@@ -163,8 +200,15 @@ const client = await db.connect();
   const { rows: [t] } = await client.query('SELECT current_database() AS db');
   let host = '?';
   try { host = new URL(process.env.DATABASE_URL).hostname; } catch { /* keep '?' */ }
-  const local = ['localhost', '127.0.0.1', '::1'].includes(host);
-  console.log(`\nWRITING TO: database "${t.db}" on ${host} (${local ? 'LOCAL' : 'REMOTE'})`);
+  const local = isLocalHost(host);
+  console.log(`\nWRITING TO: database "${t.db}" on ${host} (${local ? 'LOCAL' : 'PRODUCTION'})`);
+  // Belt and braces: --prod must never end up writing locally.
+  if (prod && local) {
+    console.error('STOPPED: --prod was given but this is the local database. Nothing was written.');
+    client.release();
+    await db.end();
+    process.exit(1);
+  }
 }
 
 try {
