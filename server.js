@@ -242,6 +242,8 @@ app.get('/api/recommendations', async (req, res) => {
          LEFT JOIN budget_tiers ut ON ut.name = $2
          WHERE (p.gender = $1 OR p.gender = 'unisex')
            AND p.category = ANY($3)
+           -- Dropped out of the shop's feed (sold out / removed).
+           AND p.active
        ),
        sized AS (
          SELECT scored.*,
@@ -261,7 +263,10 @@ app.get('/api/recommendations', async (req, res) => {
        FROM sized
        WHERE score >= $8::int
          AND size_fit <> 'no'
-       ORDER BY (size_fit = 'yes') DESC, score DESC, created_at DESC
+       -- id last: an import inserts thousands of rows with the SAME
+       -- created_at, and without a unique tie-breaker Postgres may return
+       -- equal-score products in a different order on every request.
+       ORDER BY (size_fit = 'yes') DESC, score DESC, created_at DESC, id DESC
        LIMIT $9::int`,
       [
         gender, budget, category, style_archetype,

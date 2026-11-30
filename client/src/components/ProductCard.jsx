@@ -74,17 +74,24 @@ export default function ProductCard({ product, saved, onToggleSave }) {
               ${product.price}
             </span>
           )}
-          <a
-            href={product.affiliate_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            // Logged before the shop opens; keepalive lets it finish
-            // even if this tab is closed right after.
-            onClick={() => trackEvent('click', [product.id])}
-            className="rounded-full bg-amber-400 px-5 py-2 text-sm font-semibold text-slate-900 transition hover:bg-amber-500"
-          >
-            Buy now
-          </a>
+          {/* active === false: dropped out of the shop's feed. Only the
+              Liked page can show such a product; the link would likely
+              lead to a sold-out or missing page, so it's replaced. */}
+          {product.active === false ? (
+            <span className="text-sm font-semibold text-slate-400">No longer available</span>
+          ) : (
+            <a
+              href={product.affiliate_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              // Logged before the shop opens; keepalive lets it finish
+              // even if this tab is closed right after.
+              onClick={() => trackEvent('click', [product.id])}
+              className="rounded-full bg-amber-400 px-5 py-2 text-sm font-semibold text-slate-900 transition hover:bg-amber-500"
+            >
+              Buy now
+            </a>
+          )}
         </div>
       </div>
     </div>
