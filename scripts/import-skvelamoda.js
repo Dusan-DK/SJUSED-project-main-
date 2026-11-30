@@ -155,6 +155,16 @@ if (!apply) {
 const { default: db } = await import('../db.js');
 const client = await db.connect();
 
+// Say loudly WHERE this is writing. A DATABASE_URL that a terminal silently
+// failed to set falls back to the local .env, and the run looks the same.
+{
+  const { rows: [t] } = await client.query('SELECT current_database() AS db');
+  let host = '?';
+  try { host = new URL(process.env.DATABASE_URL).hostname; } catch { /* keep '?' */ }
+  const local = ['localhost', '127.0.0.1', '::1'].includes(host);
+  console.log(`\nWRITING TO: database "${t.db}" on ${host} (${local ? 'LOCAL' : 'REMOTE'})`);
+}
+
 try {
   const activeBefore = Number((await client.query(
     'SELECT count(*) FROM products WHERE source = $1 AND active', [SOURCE],
