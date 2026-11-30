@@ -50,11 +50,30 @@ const FIELDS = [
       { value: '35+', label: '35 and up' },
     ],
   },
+  // Sizes are optional: null = not set, and recommendations ignore that size.
+  // Values must match PROFILE_OPTIONS in validation.js.
+  ...[
+    { id: 'top_size', label: 'Top size', sizes: ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'] },
+    { id: 'bottom_size', label: 'Bottom size', sizes: ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'] },
+    {
+      id: 'shoe_size',
+      label: 'Shoe size',
+      sizes: ['35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47'],
+      prefix: 'EU ',
+    },
+  ].map(({ sizes, prefix = '', ...field }) => ({
+    ...field,
+    options: [
+      ...sizes.map((s) => ({ value: s, label: prefix + s })),
+      { value: null, label: 'Not set' },
+    ],
+  })),
 ];
 
 // Helper: turn a stored value into its display label.
+// `?? null` so a missing size (undefined) finds the 'Not set' option too.
 function labelFor(field, value) {
-  const opt = field.options.find((o) => o.value === value);
+  const opt = field.options.find((o) => o.value === (value ?? null));
   return opt ? opt.label : value;
 }
 
@@ -230,11 +249,12 @@ function Profile() {
                       // active = currently selected (array-aware for style)
                       const isActive = isStyle
                         ? (profile.style_archetype || []).includes(option.value)
-                        : profile[field.id] === option.value;
+                        : (profile[field.id] ?? null) === option.value;
 
                       return (
                         <button
-                          key={option.value}
+                          // String(): the 'Not set' option's value is null.
+                          key={String(option.value)}
                           type="button"
                           onClick={() =>
                             isStyle

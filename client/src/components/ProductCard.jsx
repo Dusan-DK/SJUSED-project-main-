@@ -59,6 +59,13 @@ export default function ProductCard({ product, saved, onToggleSave }) {
         {product.description && (
           <p className="mt-1 text-sm text-slate-500">{product.description}</p>
         )}
+        {/* Only recommendations send size_fit; 'yes' = confirmed in the
+            user's size. Unknown sizes show nothing rather than a warning. */}
+        {product.size_fit === 'yes' && (
+          <p className="mt-2 inline-block rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+            In your size
+          </p>
+        )}
 
         {/* price + buy row */}
         <div className="mt-4 flex items-center justify-between">

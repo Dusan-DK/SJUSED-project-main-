@@ -48,6 +48,14 @@ const questions = [
     ],
   },
   {
+    // One screen, three optional answers (see SIZE_GROUPS). Unlike the other
+    // questions it has no `options`: it renders its own picker.
+    id: 'sizes',
+    type: 'sizes',
+    question: 'What sizes do you wear?',
+    subtitle: "Optional — skip any you're not sure about. Things in your size are shown first.",
+  },
+  {
     id: 'age_range',
     question: 'Which age range fits you?',
     subtitle: 'Helps us tune the recommendations.',
@@ -60,12 +68,35 @@ const questions = [
   },
 ];
 
+/*
+  The size picker's rows. `id` is the API field; values must match
+  PROFILE_OPTIONS in validation.js. `eu` gives the EU number shown under a
+  letter size — women's and men's numbering differ, so it depends on the
+  gender answered in question 1. Shoe sizes are EU already.
+*/
+const LETTER_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
+const EU_CLOTHING = {
+  female: { XS: 34, S: 36, M: 38, L: 40, XL: 42, XXL: 44, XXXL: 46 },
+  male:   { XS: 44, S: 46, M: 48, L: 50, XL: 52, XXL: 54, XXXL: 56 },
+};
+const SHOE_SIZES = ['35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47'];
+
+const SIZE_GROUPS = [
+  { id: 'top_size',    label: 'Tops & dresses', sizes: LETTER_SIZES, eu: true },
+  { id: 'bottom_size', label: 'Bottoms',        sizes: LETTER_SIZES, eu: true },
+  { id: 'shoe_size',   label: 'Shoes (EU)',     sizes: SHOE_SIZES },
+];
+
+const NO_SIZES = { top_size: null, bottom_size: null, shoe_size: null };
+
 
 
 function Quiz() {
   const [currentQuestion, setCurrentQuestion] = useState(0);
   const [answers, setAnswers] = useState({});
   const [selectedStyles, setSelectedStyles] = useState([]);
+  // Not reset after Continue, so Back → sizes still shows what was picked.
+  const [sizeDraft, setSizeDraft] = useState(NO_SIZES);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState(null);
 
@@ -102,11 +133,20 @@ function Quiz() {
     }
   }
 
-  async function handleAnswer(answerValue) {
+  // Tapping the chosen size again un-picks it (back to "Not sure").
+  function handleSizePick(groupId, size) {
+    setSizeDraft((d) => ({ ...d, [groupId]: d[groupId] === size ? null : size }));
+  }
+
+  /*
+    Takes the answers to merge, e.g. { budget: 'low' }. An object rather than
+    a single value because the sizes screen answers three fields at once.
+  */
+  async function handleAnswer(answerPatch) {
     // Guard against a double-click on the final card firing two POSTs.
     if (submitting) return;
 
-    const updatedAnswers = { ...answers, [question.id]: answerValue };
+    const updatedAnswers = { ...answers, ...answerPatch };
     setAnswers(updatedAnswers);
 
     // BUG FIX: reset the multi-select buffer after a style question is submitted,
@@ -193,7 +233,58 @@ function Quiz() {
         <p className="mt-3 text-base text-slate-500">{question.subtitle}</p>
 
         {/* ── OPTIONS ── */}
-        {question.multiSelect ? (
+        {question.type === 'sizes' ? (
+          // SIZES: three optional rows of chips + one Continue
+          <div className="mt-10 space-y-8">
+            {SIZE_GROUPS.map((group) => (
+              <div key={group.id}>
+                <p className="font-display text-base font-bold text-slate-900">{group.label}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {group.sizes.map((size) => {
+                    const isSelected = sizeDraft[group.id] === size;
+                    const eu = group.eu ? EU_CLOTHING[answers.gender]?.[size] : null;
+                    return (
+                      <button
+                        key={size}
+                        type="button"
+                        onClick={() => handleSizePick(group.id, size)}
+                        aria-pressed={isSelected}
+                        className={`min-w-14 rounded-xl border px-3 py-2 text-center transition ${
+                          isSelected
+                            ? 'border-amber-400 bg-amber-50 ring-1 ring-amber-400'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <span className="block font-display text-sm font-bold text-slate-900">{size}</span>
+                        {eu && <span className="block text-xs text-slate-500">EU {eu}</span>}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setSizeDraft((d) => ({ ...d, [group.id]: null }))}
+                    aria-pressed={sizeDraft[group.id] === null}
+                    className={`rounded-xl border px-3 py-2 text-sm font-semibold transition ${
+                      sizeDraft[group.id] === null
+                        ? 'border-slate-400 bg-slate-100 text-slate-700'
+                        : 'border-slate-200 bg-white text-slate-500 hover:border-slate-300'
+                    }`}
+                  >
+                    Not sure
+                  </button>
+                </div>
+              </div>
+            ))}
+
+            <button
+              type="button"
+              onClick={() => handleAnswer(sizeDraft)}
+              className="w-full rounded-full bg-amber-400 py-3.5 text-sm font-semibold text-slate-900 transition hover:bg-amber-500 sm:w-auto sm:px-10"
+            >
+              {Object.values(sizeDraft).every((v) => v === null) ? 'Skip for now' : 'Continue'}
+            </button>
+          </div>
+        ) : question.multiSelect ? (
           // MULTI-SELECT (style question): toggle cards + a Continue button
           <div className="mt-10">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -232,7 +323,7 @@ function Quiz() {
             */}
             <button
               type="button"
-              onClick={() => handleAnswer(selectedStyles)}
+              onClick={() => handleAnswer({ [question.id]: selectedStyles })}
               disabled={selectedStyles.length === 0}
               className="mt-8 w-full rounded-full bg-amber-400 py-3.5 text-sm font-semibold text-slate-900 transition hover:bg-amber-500 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 sm:w-auto sm:px-10"
             >
@@ -257,7 +348,7 @@ function Quiz() {
               <button
                 key={option.value}
                 type="button"
-                onClick={() => handleAnswer(option.value)}
+                onClick={() => handleAnswer({ [question.id]: option.value })}
                 className="rounded-2xl border border-slate-200 bg-white p-5 text-left transition hover:border-amber-400 hover:ring-1 hover:ring-amber-400"
               >
                 <p className="font-display text-base font-bold text-slate-900">

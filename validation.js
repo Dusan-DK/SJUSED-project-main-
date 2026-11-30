@@ -11,15 +11,28 @@
   backend can never drift apart.
 */
 
+const CLOTHING_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
+const SHOE_SIZES = ['35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47'];
+
 export const PROFILE_OPTIONS = {
   gender: ['female', 'male'],
   style_archetype: ['oldMoney', 'streetwear', 'casual', 'elegant', 'minimalist'],
   budget: ['low', 'medium', 'high', 'premium'],
   age_range: ['<18', '18-24', '25-34', '35+'],
+  // Must match the CHECK constraints in migrations/006_sizes.sql.
+  top_size: CLOTHING_SIZES,
+  bottom_size: CLOTHING_SIZES,
+  shoe_size: SHOE_SIZES,
 };
 
 // style_archetype is a TEXT[] column — it takes an array, everything else a string.
 const MULTI_VALUE_FIELDS = ['style_archetype'];
+
+/*
+  Sizes may be left out: null means "skipped / don't know", and the
+  recommendations then simply ignore size. Everything else is required.
+*/
+const OPTIONAL_FIELDS = ['top_size', 'bottom_size', 'shoe_size'];
 
 export const PASSWORD_MIN = 8;
 /*
@@ -89,6 +102,11 @@ export function validateProfileField(field, value) {
     return { error: 'Invalid field' };
   }
 
+  // undefined too, so a quiz POST from an older client without sizes works.
+  if (OPTIONAL_FIELDS.includes(field) && (value === null || value === undefined)) {
+    return { value: null };
+  }
+
   if (MULTI_VALUE_FIELDS.includes(field)) {
     if (!Array.isArray(value) || value.length === 0) {
       return { error: `${field} must be a non-empty array` };
@@ -146,9 +164,9 @@ export function parseProductId(raw) {
 }
 
 /*
-  Used by POST /api/quiz. Every profile field is required here — a half-filled
-  profile produces broken recommendations, since /api/recommendations filters
-  on all of them.
+  Used by POST /api/quiz. Every profile field except the sizes is required
+  here — a half-filled profile produces broken recommendations, since
+  /api/recommendations scores on all of them.
 */
 export function validateQuiz(body) {
   const clean = {};

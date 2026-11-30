@@ -191,7 +191,7 @@ app.get('/api/recommendations', async (req, res) => {
       return res.status(404).json({ error: 'No profile found' });
     }
 
-    const { gender, budget, style_archetype } = profile.rows[0];
+    const { gender, budget, style_archetype, top_size, bottom_size, shoe_size } = profile.rows[0];
 
     /*
       SCORE, DON'T FILTER.
@@ -203,6 +203,17 @@ app.get('/api/recommendations', async (req, res) => {
       Budgets are text, so budget_tiers turns them into 1–4; "steps away" is
       then just the difference. A product with an unknown budget gets 0 budget
       points (the CASE falls through on NULL) rather than being dropped.
+
+      SIZE. Each category is checked against one of the user's sizes (tops and
+      dresses → top_size, bottoms → bottom_size, shoes → shoe_size, headwear →
+      none). size_fit is then:
+        'yes'     the product is confirmed available in the user's size
+        'no'      its sizes are known and the user's size isn't one → HIDDEN
+        'unknown' no size data, or the user skipped that size question
+      'yes' sorts before everything else, so confirmed fits always come first
+      and unknown products fill the rest of the shortlist. Size adds no points:
+      minScore still judges style and budget alone, so being in your size can't
+      get a poor match onto the list.
     */
     const products = await db.query(
       `WITH budget_tiers(name, tier) AS (
@@ -219,22 +230,38 @@ app.get('/api/recommendations', async (req, res) => {
                WHEN 0 THEN $6::int
                WHEN 1 THEN $7::int
                ELSE 0
-             END AS score
+             END AS score,
+           CASE p.category
+             WHEN 'tops'    THEN $11::text
+             WHEN 'dresses' THEN $11::text
+             WHEN 'bottoms' THEN $12::text
+             WHEN 'shoes'   THEN $13::text
+           END AS user_size
          FROM products p
          LEFT JOIN budget_tiers pt ON pt.name = p.budget_range
          LEFT JOIN budget_tiers ut ON ut.name = $2
          WHERE (p.gender = $1 OR p.gender = 'unisex')
            AND p.category = ANY($3)
+       ),
+       sized AS (
+         SELECT scored.*,
+           CASE
+             WHEN user_size IS NULL OR coalesce(cardinality(sizes), 0) = 0 THEN 'unknown'
+             WHEN user_size = ANY(sizes) THEN 'yes'
+             ELSE 'no'
+           END AS size_fit
+         FROM scored
        )
-       SELECT scored.*,
+       SELECT sized.*,
          -- So the ♡ shows filled for items this user already saved.
          EXISTS (
            SELECT 1 FROM saved_products s
-           WHERE s.user_id = $10 AND s.product_id = scored.id
+           WHERE s.user_id = $10 AND s.product_id = sized.id
          ) AS saved
-       FROM scored
+       FROM sized
        WHERE score >= $8::int
-       ORDER BY score DESC, created_at DESC
+         AND size_fit <> 'no'
+       ORDER BY (size_fit = 'yes') DESC, score DESC, created_at DESC
        LIMIT $9::int`,
       [
         gender, budget, category, style_archetype,
@@ -244,6 +271,9 @@ app.get('/api/recommendations', async (req, res) => {
         SCORING.minScore,
         SCORING.maxPicks,
         userId,
+        top_size,
+        bottom_size,
+        shoe_size,
       ]
     );
 
@@ -503,21 +533,29 @@ app.post('/api/quiz', async (req, res) => {
     return res.status(400).json({ error: check.error });
   }
 
-  const { gender, style_archetype, budget, age_range, avatar_name } = check.value;
+  const {
+    gender, style_archetype, budget, age_range, avatar_name,
+    top_size, bottom_size, shoe_size,
+  } = check.value;
   const userId = req.user.id;
 
   try {
     await db.query(
   `INSERT INTO quiz_profiles
-   (user_id, gender, style_archetype, budget, age_range, avatar_name)
-   VALUES ($1, $2, $3, $4, $5, $6)
+   (user_id, gender, style_archetype, budget, age_range, avatar_name,
+    top_size, bottom_size, shoe_size)
+   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
    ON CONFLICT (user_id) DO UPDATE SET
      gender = EXCLUDED.gender,
      style_archetype = EXCLUDED.style_archetype,
      budget = EXCLUDED.budget,
      age_range = EXCLUDED.age_range,
-     avatar_name = EXCLUDED.avatar_name`,
-  [userId, gender, style_archetype, budget, age_range, avatar_name]
+     avatar_name = EXCLUDED.avatar_name,
+     top_size = EXCLUDED.top_size,
+     bottom_size = EXCLUDED.bottom_size,
+     shoe_size = EXCLUDED.shoe_size`,
+  [userId, gender, style_archetype, budget, age_range, avatar_name,
+   top_size, bottom_size, shoe_size]
 );
     res.json({ success: true });
   } catch (err) {

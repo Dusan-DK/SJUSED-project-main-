@@ -46,7 +46,7 @@ const DATA_ROWS = [
     basis: 'Contract (Art. 6(1)(b) GDPR)',
   },
   {
-    what: 'Style profile: avatar name, gender, style, budget and age range from the quiz',
+    what: 'Style profile: avatar name, gender, style, budget, age range and, if you give them, your clothing and shoe sizes from the quiz',
     why: 'To build your avatar and choose which products to recommend.',
     basis: 'Contract (Art. 6(1)(b) GDPR)',
   },
