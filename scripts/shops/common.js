@@ -103,6 +103,24 @@ export function parsePrice(value) {
   return Number.isFinite(n) ? n : null;
 }
 
+// ─── Affiliate link ─────────────────────────────────────────────────────────
+
+/*
+  SJUSED earns through Dognet, for every shop. A feed's own links either go
+  straight to the shop (earn nothing) or carry someone else's tracking (the
+  Humanic feed's Awin links are Dognet's own Awin account, not ours). So
+  every product link is the PLAIN shop URL wrapped in our Dognet deeplink:
+  go.dognet.com counts the click for our channel, then redirects to `url`.
+
+  The chid identifies the SJUSED channel. It is visible in every link we
+  publish, so it is not a secret; same chid for every Dognet campaign.
+*/
+export const DOGNET_CHANNEL_ID = process.env.DOGNET_CHANNEL_ID || 'cGBBivYY';
+
+export function dognetLink(shopUrl) {
+  return `https://go.dognet.com/?chid=${encodeURIComponent(DOGNET_CHANNEL_ID)}&url=${encodeURIComponent(shopUrl)}`;
+}
+
 // Every product a shop returns is cut to at most 3 styles: the existing
 // catalogue has 1–3, and more would let one product match everybody.
 export const MAX_STYLES = 3;

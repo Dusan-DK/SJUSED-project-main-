@@ -17,15 +17,17 @@
   size" badge. A wrong badge is worse than none.
   A half size (37.5) counts for both 37 and 38 — users pick whole sizes.
 
-  LINKS: aw_deep_link already carries the SJUSED Awin tracking (a=<publisher
-  id>), so it is used as-is.
+  LINKS: the feed comes from Awin via Dognet, and its aw_deep_link carries
+  DOGNET'S Awin tracking (a=496083), not ours — SJUSED has no Awin account.
+  So, as for every shop, the plain shop URL (merchant_deep_link) is wrapped in
+  our Dognet deeplink (common.js → dognetLink). aw_deep_link is never used.
 
   QUALITY OVER QUANTITY, as for every shop: kids' shoes, bags, belts,
   slippers and water shoes are left out, as is anything this file can't
   place. Every skip has a reason, counted in the import report.
 */
 import {
-  parseCsv, normalize, has, capitalize, budgetOf, parsePrice, MIN_PRICE_EUR, MAX_STYLES,
+  parseCsv, normalize, has, capitalize, budgetOf, parsePrice, dognetLink, MIN_PRICE_EUR, MAX_STYLES,
 } from './common.js';
 
 export const SOURCE = 'humanic';
@@ -189,8 +191,8 @@ export function mapItem({ id, rows }) {
   const inStock = rows.filter((x) => x.stock_status === 'in stock');
   if (inStock.length === 0) return { skip: 'sold out' };
 
-  const link = inStock[0].aw_deep_link;
-  if (!/^https:\/\/www\.awin1\.com\/.*[?&]a=\d+/.test(link)) return { skip: 'bad link' };
+  const link = normalize(r.merchant_deep_link);
+  if (!/^https:\/\/www\.humanic\.net\//.test(link)) return { skip: 'bad link' };
   const image = r.merchant_image_url;
   if (!/^https:\/\//.test(image)) return { skip: 'no image' };
 
@@ -220,12 +222,12 @@ export function mapItem({ id, rows }) {
       budget_range: budgetOf(price),
       price_eur: Math.round(price * 100) / 100,
       image_url: image,
-      affiliate_url: link,
+      affiliate_url: dognetLink(link),
       style_archetype: styles,
       brand: brand || null,
       description: [capitalize(type), colour, material].filter(Boolean).join(' · ') || null,
       sizes: sizesOf(id, inStock),
-      shop_url: r.merchant_deep_link,
+      shop_url: link,
     },
   };
 }

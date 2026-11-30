@@ -17,7 +17,9 @@
   than guessed. Every skip has a reason, counted in the import report.
 */
 import { XMLParser } from 'fast-xml-parser';
-import { normalize, has, budgetOf, parsePrice, MIN_PRICE_EUR, MAX_STYLES } from './common.js';
+import {
+  normalize, has, budgetOf, parsePrice, dognetLink, MIN_PRICE_EUR, MAX_STYLES,
+} from './common.js';
 
 export const SOURCE = 'skvelamoda';
 
@@ -182,20 +184,6 @@ export function shortDescription(raw) {
     text = text.slice(0, text.lastIndexOf(' ', DESCRIPTION_MAX - 1)) + '…';
   }
   return text.length >= 10 ? text : null;
-}
-
-// ─── Affiliate link ─────────────────────────────────────────────────────────
-
-/*
-  The feed's links go straight to the shop and earn nothing. Dognet's deeplink
-  wraps them: go.dognet.com counts the click, then redirects to `url`. The
-  chid identifies the SJUSED channel; it is visible in every link we publish,
-  so it is not a secret.
-*/
-export const DOGNET_CHANNEL_ID = process.env.DOGNET_CHANNEL_ID || 'cGBBivYY';
-
-export function dognetLink(shopUrl) {
-  return `https://go.dognet.com/?chid=${encodeURIComponent(DOGNET_CHANNEL_ID)}&url=${encodeURIComponent(shopUrl)}`;
 }
 
 // ─── One item → product or skip reason ──────────────────────────────────────
