@@ -90,7 +90,8 @@ function categoryOf(path) {
 // ─── Sizes ──────────────────────────────────────────────────────────────────
 
 // Must match the quiz (Quiz.jsx EU_CLOTHING) and validation.js.
-const EU_TO_LETTER = {
+// Exported: Blancheporte uses the same scale.
+export const EU_TO_LETTER = {
   female: { 34: 'XS', 36: 'S', 38: 'M', 40: 'L', 42: 'XL', 44: 'XXL', 46: 'XXXL' },
   male:   { 44: 'XS', 46: 'S', 48: 'M', 50: 'L', 52: 'XL', 54: 'XXL', 56: 'XXXL' },
 };
@@ -182,6 +183,38 @@ const NOT_OLD_MONEY = ['vianočn', 'vzhľad', 'mikin', 'kapuc', 'oversize', 'sob
 // Decorated pieces aren't minimalist, whatever their colour.
 const NOT_MINIMALIST = ['ligot', 'aplikác', 'ozdob', 'used', 'animal', 'flitr', 'trblie', 'strapc', 'čipk'];
 
+/*
+  The two style functions below are exported so other shops with the same
+  kind of plain, Slovak-named basics (Blancheporte) get exactly the same
+  tagging. Arguments are lowercased.
+*/
+export function styleShoes({ leaf, lowerTitle, colour, material, brand = 'bonprix' }) {
+  let styles = shoeStyles({ type: `${leaf} ${lowerTitle}`, brand, colour, material });
+  // Sport/barefoot shoes in a tree Humanic's rules don't name.
+  if (styles.length === 0 && has(`${leaf} ${lowerTitle}`, ['športov', 'barefoot', 'obuv'])) styles = ['casual'];
+  return styles;
+}
+
+export function styleClothes({ leaf, lowerTitle, colour, material }) {
+  // The colour column is added to the text, so shade rules ("béžov…") see
+  // it — bonprix rarely repeats the colour in the name.
+  const text = `${lowerTitle} ${leaf} ${colour}`;
+  let styles = clothingStyles({
+    text,
+    // The MATERIAL column ("70% vlna, 30% polyamid"), not the marketing
+    // description, which mentions knit and wool on almost everything.
+    // "pletenina" (knit fabric) is stripped: it's ordinary jersey there,
+    // so only real fibres (vlna, kašmír, hodváb, ľan…) count as fine.
+    description: material.replace(/pleten\p{L}*/gu, ''),
+    colour,
+  });
+  if (styles.length === 0) styles = bonprixStyles(text, colour);
+  if (has(text, NOT_OLD_MONEY)) styles = styles.filter((s) => s !== 'oldMoney');
+  if (has(text, NOT_MINIMALIST)) styles = styles.filter((s) => s !== 'minimalist');
+  if (styles.length === 0 && has(text, ['sveter', 'svetr', 'mikin', 'pulóver'])) styles = ['casual'];
+  return styles;
+}
+
 // ─── One product → SJUSED product or skip reason ────────────────────────────
 
 const materialOf = (raw) => normalize(raw).toLowerCase();
@@ -221,29 +254,9 @@ export function mapItem({ id, rows }) {
   const colour = normalize(r.Colour).toLowerCase();
   const leaf = path.split('>').at(-1).trim();
   const lowerTitle = title.toLowerCase();
-  let styles;
-  if (category === 'shoes') {
-    styles = shoeStyles({ type: `${leaf} ${lowerTitle}`, brand: 'bonprix', colour, material: materialOf(r.material) });
-    // Sport/barefoot shoes in a tree Humanic's rules don't name.
-    if (styles.length === 0 && has(`${leaf} ${lowerTitle}`, ['športov', 'barefoot', 'obuv'])) styles = ['casual'];
-  } else {
-    // The colour column is added to the text, so shade rules ("béžov…") see
-    // it — bonprix rarely repeats the colour in the name.
-    const text = `${lowerTitle} ${leaf} ${colour}`;
-    styles = clothingStyles({
-      text,
-      // The MATERIAL column ("70% vlna, 30% polyamid"), not the marketing
-      // description, which mentions knit and wool on almost everything.
-      // "pletenina" (knit fabric) is stripped: it's ordinary jersey there,
-      // so only real fibres (vlna, kašmír, hodváb, ľan…) count as fine.
-      description: materialOf(r.material).replace(/pleten\p{L}*/gu, ''),
-      colour,
-    });
-    if (styles.length === 0) styles = bonprixStyles(text, colour);
-    if (has(text, NOT_OLD_MONEY)) styles = styles.filter((s) => s !== 'oldMoney');
-    if (has(text, NOT_MINIMALIST)) styles = styles.filter((s) => s !== 'minimalist');
-    if (styles.length === 0 && has(text, ['sveter', 'svetr', 'mikin', 'pulóver'])) styles = ['casual'];
-  }
+  const styles = category === 'shoes'
+    ? styleShoes({ leaf, lowerTitle, colour, material: materialOf(r.material) })
+    : styleClothes({ leaf, lowerTitle, colour, material: materialOf(r.material) });
   if (styles.length === 0) return { skip: 'no style matched' };
 
   return {
