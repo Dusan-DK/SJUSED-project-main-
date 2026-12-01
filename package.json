@@ -13,6 +13,7 @@
     "import:humanic": "node scripts/import.js humanic",
     "import:bonprix": "node scripts/import.js bonprix",
     "import:blancheporte": "node scripts/import.js blancheporte",
+    "import:panskaelegancia": "node scripts/import.js panskaelegancia",
     "build": "npm --prefix client install --include=dev && npm --prefix client run build",
     "start:prod": "npm run migrate && node server.js",
     "test": "echo \"Error: no test specified\" && exit 1"
